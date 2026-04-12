@@ -13,7 +13,8 @@ A Python library for building tool-calling agents on top of locally-hosted LLMs 
 - **Dependency injection** — pass runtime dependencies (database connections, config, etc.) through `AgentDependencies` into tools without polluting tool signatures
 - **Retry logic** — configurable retry budgets separately for tool calls and for response validation failures
 - **Approval gates** — optionally require human confirmation before any tool is executed
-- **Lifecycle hooks** — callbacks for tool calls, retries, successes, and final responses
+- **Lifecycle hooks** — sync and async callbacks for tool calls, retries, successes, and final responses
+- **Validation hook** — supply `on_validate` to run custom response logic and trigger retries or abort
 - **Agent composition** — expose any agent as a tool that another agent can call via `.as_tool()`
 - **Token usage tracking** — cumulative `TokenUsage` object updated after every LLM call
 - **Message history** — persistent within a session, with optional trimming, save, and load
@@ -56,19 +57,21 @@ src/pyagentkit/
 Every agent responds in one of two JSON shapes, validated via Pydantic:
 
 ```json
-// Tool call
 {
   "response": {
     "type": "tool_call",
+    "message": "<why you're calling the tool>",
     "tool_call": { "name": "my_tool", "params": [{ "name": "x", "value": "42" }] }
-  },
-  "message": "Calling my_tool to get the result"
+  }
 }
+```
 
-// Final answer
+```json
 {
-  "response": { "type": "final" },
-  "message": "The answer is 42"
+  "response": {
+    "type": "final",
+    "message": "<your answer or result of your operation(s)>"
+  }
 }
 ```
 
@@ -92,4 +95,4 @@ ExceptionUnhandledError          # Unhandled runtime exception (not a PyAgentKit
 
 ## License
 
-APACHE 2.0
+Apache 2.0
