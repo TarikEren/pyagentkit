@@ -423,9 +423,18 @@ class Agent(Generic[T]):
         """
         result = "Your response failed validation, handle the following issues and generate your answer with the same `type`\nEncountered errors:"
         for error in errors:
-            result += f"\nType: {error['type']}"
-            result += f"\nField: {'.'.join(map(str, error['loc']))}"
-            result += f"\nError message: {error['msg']}"
+            err_type = error.get("type")
+            err_fields = error.get("loc")
+            if err_type == "missing":
+                result += "\nYou are missing field(s):"
+                for field in err_fields:
+                    result += f"\n- {field}"
+            elif err_type == "json_invalid":
+                result += "Your response wasn't valid json. Make sure your response is perfect JSON"
+            else:
+                err_msg = error.get("msg")
+                result += f"\nType: {err_type}\nField: {'.'.join(map(str, err_fields))}\nMessage: {err_msg}"
+
         result += "\nCRITICAL: Fix the errors and respond ONLY with valid JSON. Make sure you close out your curly braces ('{'). Do NOT include any markdown formatting."
         return result
 
