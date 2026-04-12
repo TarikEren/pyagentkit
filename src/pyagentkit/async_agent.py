@@ -326,9 +326,10 @@ class AsyncAgent(Generic[T]):
         agent_name: str | None = None,
         response_model: Type[T] = AgentResponse,
         num_ctx: int = 8192,
-        temperature: float | None = None,
-        top_p: float | None = None,
-        seed: int | None = None,
+        temperature: float = 0.0,
+        top_p: float = 0.0,
+        top_k: float = 0.0,
+        seed: int = 42,
         ollama_url: str | None = None,
         tools: list[TypeAsyncTool] | None = None,
         max_history: int | None = None,
@@ -373,13 +374,13 @@ class AsyncAgent(Generic[T]):
         )
 
         # Create Ollama options dictionary
-        self.ollama_options: dict = {"num_ctx": num_ctx}
-        if temperature:
-            self.ollama_options["temperature"] = temperature
-        if top_p:
-            self.ollama_options["top_p"] = top_p
-        if seed:
-            self.ollama_options["seed"] = seed
+        self.ollama_options: dict = {
+            "num_ctx": num_ctx,
+            "temperature": temperature,
+            "seed": seed,
+            "top_p": top_p,
+            "top_k": top_k,
+        }
 
         # Create custom Ollama client
         self.ollama_url = ollama_url
