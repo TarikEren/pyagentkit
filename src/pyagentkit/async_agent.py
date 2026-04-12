@@ -620,6 +620,7 @@ class AsyncAgent(Generic[T]):
             )
             raise ExceptionToolError(full_error)
 
+        self.logger.debug("Calling tool %s with params %s", tool_name, str(kwargs))
         await self._on_tool_call(tool_name=tool_name, params=kwargs)
         try:
             if inspect.iscoroutinefunction(accepted_tool.function):
@@ -787,7 +788,7 @@ Complete the user task using the available tools and schemas.
 
         while response_try < self.response_retries and tool_try < self.tool_retries:
             content = ""
-            self.logger.debug("Response try: %s", response_try)
+            self.logger.debug("Response try: %s, Tool try: %s", response_try, tool_try)
             try:
                 self._trim_history()
                 response = await self.ollama_client.chat(
@@ -810,9 +811,7 @@ Complete the user task using the available tools and schemas.
                     raise RuntimeError(
                         f"Failed to get response from agent {self.agent_name}"
                     )
-                self.logger.debug(
-                    "Content from agent %s:\n%s", self.agent_name, content
-                )
+                self.logger.debug("Content:\n%s", content)
                 self.message_history.append({"role": "assistant", "content": content})
 
                 stripped_content = self._strip_markdown_formatting(content)
@@ -824,6 +823,7 @@ Complete the user task using the available tools and schemas.
                         )
                     }
                 )
+                self.logger.info("Message: %s", validated.response.message)
 
                 await self._on_validate(response=validated)
                 if validated.response.type == "final":
@@ -839,6 +839,8 @@ Complete the user task using the available tools and schemas.
 
             except ValidationError as exc:
                 error_message = self._print_validation_errors(exc.errors())
+                self.logger.debug("Validation errors:\n%s\n", exc.errors())
+                self.logger.debug("Validation error prompt: \n%s\n", error_message)
                 self.message_history.append({"role": "user", "content": error_message})
                 await self._on_response_retry(
                     response_try=response_try,

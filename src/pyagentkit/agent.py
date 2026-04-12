@@ -584,6 +584,7 @@ class Agent(Generic[T]):
             raise ExceptionToolError(invalid_param_message)
 
         # Call tool and get return value
+        self.logger.debug("Calling tool %s with params %s", tool_name, str(kwargs))
         self._on_tool_call(tool_name=tool_name, params=kwargs)
         try:
             tool_return = accepted_tool.function(**kwargs)
@@ -743,7 +744,7 @@ Complete the user task using the available tools and schemas.
             },
         )
         while response_try < self.response_retries and tool_try < self.tool_retries:
-            self.logger.debug("Response try: %s", response_try)
+            self.logger.debug("Response try: %s, Tool try: %s", response_try, tool_try)
             content = ""
             try:
                 self._trim_history()
@@ -761,17 +762,13 @@ Complete the user task using the available tools and schemas.
                     total_tokens=_prompt_tokens + _response_tokens,
                 )
                 if self.think and response.message.thinking:
-                    self.logger.info(response.message.thinking)
+                    self.logger.info("Thought: %s", response.message.thinking)
                 content = response.message.content
                 if content is None:
                     raise RuntimeError(
                         f"Failed to get response from agent {self.agent_name}"
                     )
-                self.logger.debug(
-                    "Content from agent %s:\n%s", self.agent_name, content
-                )
-                # Append the assistant message because it doesn't know that it
-                # actually did anything
+                self.logger.debug("Content:\n%s", content)
                 self.message_history.append({"role": "assistant", "content": content})
 
                 stripped_content = self._strip_markdown_formatting(content)
@@ -783,6 +780,7 @@ Complete the user task using the available tools and schemas.
                         )
                     }
                 )
+                self.logger.info("Message: %s", validated.response.message)
 
                 self._on_validate(response=validated)
                 if validated.response.type == "final":
@@ -799,6 +797,7 @@ Complete the user task using the available tools and schemas.
 
             except ValidationError as exc:
                 error_message = self._print_validation_errors(exc.errors())
+                self.logger.debug("Validation errors:\n%s\n", exc.errors())
                 self.message_history.append({"role": "user", "content": error_message})
                 self._on_response_retry(
                     response_try=response_try,
