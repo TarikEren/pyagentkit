@@ -5,6 +5,7 @@ import json
 import logging
 import inspect
 from typing import (
+    Any,
     Callable,
     ClassVar,
     Generic,
@@ -184,19 +185,22 @@ class Agent(Generic[T]):
             return result
 
         # Canonical examples
-        tool_example = {
+        tool_example: dict[str, Any] = {
             "response": {
                 "type": "tool_call",
+                "message": "<why you're calling the tool>",
                 "tool_call": {
                     "name": "<tool_name>",
                     "params": [{"name": "<param_name>", "value": "<param_value>"}],
                 },
             },
-            "message": "<why you're calling the tool>",
         }
-        final_example = {
-            "response": {"type": "final"},
-            "message": "<your answer or result of your operation(s)>",
+
+        final_example: dict[str, Any] = {
+            "response": {
+                "type": "final",
+                "message": "<your answer or result of your operation(s)>",
+            },
         }
 
         # Append any subclass-defined extra fields to both examples
@@ -287,9 +291,10 @@ class Agent(Generic[T]):
 
         def run_agent(prompt: str) -> ToolResult:
             try:
-                response = agent.handle_response(prompt=prompt, deps=deps)
+                output = agent.handle_response(prompt=prompt, deps=deps)
                 return ToolResult(
-                    return_value=ToolReturnValue.success, content=response.message
+                    return_value=ToolReturnValue.success,
+                    content=output.response.message,
                 )
             except PyAgentKitError as err:
                 return ToolResult(return_value=ToolReturnValue.error, content=str(err))
@@ -310,9 +315,10 @@ class Agent(Generic[T]):
         agent_name: str | None = None,
         response_model: Type[T] = AgentResponse,
         num_ctx: int = 8192,
-        temperature: float | None = None,
-        top_p: float | None = None,
-        seed: int | None = None,
+        temperature: float = 0.0,
+        top_p: float = 0.0,
+        top_k: float = 0.0,
+        seed: int = 42,
         ollama_url: str | None = None,
         tools: list[TypeTool] | None = None,
         max_history: int | None = None,
@@ -352,13 +358,13 @@ class Agent(Generic[T]):
         self.logger.addHandler(handler)
 
         # Create Ollama options dictionary
-        self.ollama_options: dict = {"num_ctx": num_ctx}
-        if temperature:
-            self.ollama_options["temperature"] = temperature
-        if top_p:
-            self.ollama_options["top_p"] = top_p
-        if seed:
-            self.ollama_options["seed"] = seed
+        self.ollama_options: dict = {
+            "num_ctx": num_ctx,
+            "temperature": temperature,
+            "seed": seed,
+            "top_p": top_p,
+            "top_k": top_k,
+        }
 
         # Create custom Ollama client
         self.ollama_url = ollama_url
@@ -417,9 +423,18 @@ class Agent(Generic[T]):
         """
         result = "Your response failed validation, handle the following issues and generate your answer with the same `type`\nEncountered errors:"
         for error in errors:
-            result += f"\nType: {error['type']}"
-            result += f"\nField: {'.'.join(map(str, error['loc']))}"
-            result += f"\nError message: {error['msg']}"
+            err_type = error.get("type")
+            err_fields = error.get("loc")
+            if err_type == "missing":
+                result += "\nYou are missing field(s):"
+                for field in err_fields:
+                    result += f"\n- {field}"
+            elif err_type == "json_invalid":
+                result += "Your response wasn't valid json. Make sure your response is perfect JSON"
+            else:
+                err_msg = error.get("msg")
+                result += f"\nType: {err_type}\nField: {'.'.join(map(str, err_fields))}\nMessage: {err_msg}"
+
         result += "\nCRITICAL: Fix the errors and respond ONLY with valid JSON. Make sure you close out your curly braces ('{'). Do NOT include any markdown formatting."
         return result
 
@@ -569,6 +584,7 @@ class Agent(Generic[T]):
             raise ExceptionToolError(invalid_param_message)
 
         # Call tool and get return value
+        self.logger.debug("Calling tool %s with params %s", tool_name, str(kwargs))
         self._on_tool_call(tool_name=tool_name, params=kwargs)
         try:
             tool_return = accepted_tool.function(**kwargs)
@@ -728,7 +744,7 @@ Complete the user task using the available tools and schemas.
             },
         )
         while response_try < self.response_retries and tool_try < self.tool_retries:
-            self.logger.debug("Response try: %s", response_try)
+            self.logger.debug("Response try: %s, Tool try: %s", response_try, tool_try)
             content = ""
             try:
                 self._trim_history()
@@ -746,26 +762,25 @@ Complete the user task using the available tools and schemas.
                     total_tokens=_prompt_tokens + _response_tokens,
                 )
                 if self.think and response.message.thinking:
-                    self.logger.info(response.message.thinking)
+                    self.logger.info("Thought: %s", response.message.thinking)
                 content = response.message.content
                 if content is None:
                     raise RuntimeError(
                         f"Failed to get response from agent {self.agent_name}"
                     )
-                self.logger.debug(
-                    "Content from agent %s:\n%s", self.agent_name, content
-                )
-                # Append the assistant message because it doesn't know that it
-                # actually did anything
+                self.logger.debug("Content:\n%s", content)
                 self.message_history.append({"role": "assistant", "content": content})
 
                 stripped_content = self._strip_markdown_formatting(content)
                 validated = self.response_model.model_validate_json(stripped_content)
                 validated = validated.model_copy(
                     update={
-                        "message": self._strip_markdown_formatting(validated.message)
+                        "message": self._strip_markdown_formatting(
+                            validated.response.message
+                        )
                     }
                 )
+                self.logger.info("Message: %s", validated.response.message)
 
                 self._on_validate(response=validated)
                 if validated.response.type == "final":
@@ -782,6 +797,7 @@ Complete the user task using the available tools and schemas.
 
             except ValidationError as exc:
                 error_message = self._print_validation_errors(exc.errors())
+                self.logger.debug("Validation errors:\n%s\n", exc.errors())
                 self.message_history.append({"role": "user", "content": error_message})
                 self._on_response_retry(
                     response_try=response_try,

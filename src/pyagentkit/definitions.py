@@ -16,7 +16,11 @@ class ToolReturnValue(Enum):
     fatal = "fatal"
 
 
-class FinalResponse(BaseModel):
+class BaseResponse(BaseModel):
+    message: str
+
+
+class FinalResponse(BaseResponse):
     type: Literal["final"]
 
 
@@ -38,14 +42,13 @@ class tool_call_schema(BaseModel):
     params: list[tool_params]
 
 
-class ToolCallResponse(BaseModel):
+class ToolCallResponse(BaseResponse):
     type: Literal["tool_call"]
     tool_call: tool_call_schema
 
 
 class AgentResponse(BaseModel):
     response: Union[FinalResponse, ToolCallResponse] = Field(discriminator="type")
-    message: str
 
 
 # Tool types
