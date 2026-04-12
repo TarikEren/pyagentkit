@@ -10,6 +10,7 @@ import logging
 import inspect
 import asyncio
 from typing import (
+    Any,
     Callable,
     ClassVar,
     Generic,
@@ -191,19 +192,22 @@ class AsyncAgent(Generic[T]):
             return result
 
         # Canonical examples
-        tool_example = {
+        tool_example: dict[str, Any] = {
             "response": {
                 "type": "tool_call",
+                "message": "<why you're calling the tool>",
                 "tool_call": {
                     "name": "<tool_name>",
                     "params": [{"name": "<param_name>", "value": "<param_value>"}],
                 },
             },
-            "message": "<why you're calling the tool>",
         }
-        final_example = {
-            "response": {"type": "final"},
-            "message": "<your answer or result of your operation(s)>",
+
+        final_example: dict[str, Any] = {
+            "response": {
+                "type": "final",
+                "message": "<your answer or result of your operation(s)>",
+            },
         }
 
         # Append any subclass-defined extra fields to both examples
@@ -298,9 +302,10 @@ class AsyncAgent(Generic[T]):
 
         async def run_agent(prompt: str) -> ToolResult:
             try:
-                response = await agent.handle_response(prompt=prompt, deps=deps)
+                output = await agent.handle_response(prompt=prompt, deps=deps)
                 return ToolResult(
-                    return_value=ToolReturnValue.success, content=response.message
+                    return_value=ToolReturnValue.success,
+                    content=output.response.message,
                 )
             except PyAgentKitError as err:
                 return ToolResult(return_value=ToolReturnValue.error, content=str(err))
@@ -805,7 +810,9 @@ Complete the user task using the available tools and schemas.
                 validated = self.response_model.model_validate_json(stripped_content)
                 validated = validated.model_copy(
                     update={
-                        "message": self._strip_markdown_formatting(validated.message)
+                        "message": self._strip_markdown_formatting(
+                            validated.response.message
+                        )
                     }
                 )
 
