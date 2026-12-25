@@ -25,6 +25,12 @@ classifiers = [
 Homepage = "https://github.com/TarikEren/pyagentkit"
 Issues = "https://github.com/TarikEren/pyagentkit/issues"
 
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [build-system]
 requires = ["hatchling >= 1.26"]
 build-backend = "hatchling.build"

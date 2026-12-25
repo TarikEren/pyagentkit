@@ -59,6 +59,17 @@ class ExceptionResponseRetriesExhausted(PyAgentKitError):
         )
 
 
+class ExceptionMaxStepsExceeded(PyAgentKitError):
+    """Raised when a single request takes more LLM calls than allowed"""
+
+    def __init__(self, agent_name: str, max_steps: int):
+        self.agent_name = agent_name
+        self.max_steps = max_steps
+        super().__init__(
+            f"Agent {self.agent_name} did not finish within {self.max_steps} steps"
+        )
+
+
 class ExceptionEnvironmentError(PyAgentKitError):
     """Raised if Ollama server is unreachable or model is not found"""
 
