@@ -44,6 +44,7 @@ pip install pyagentkit
 src/pyagentkit/
 ├── agent.py          # Synchronous Agent class
 ├── async_agent.py    # Asynchronous AsyncAgent class
+├── _helpers.py       # Internal logic shared by both agents
 ├── definitions.py    # Pydantic models, type aliases, enums
 └── exceptions.py     # Exception hierarchy
 ```
@@ -85,6 +86,7 @@ PyAgentKitError
 ├── ExceptionToolFatal           # Irrecoverable tool failure
 ├── ExceptionToolRetriesExhausted
 ├── ExceptionResponseRetriesExhausted
+├── ExceptionMaxStepsExceeded    # Too many LLM calls in one request
 ├── ExceptionEnvironmentError    # Ollama unreachable or model not found
 ├── ExceptionInvalidTool         # Tool missing docstring or malformed
 └── ExceptionFatalError          # Wraps any fatal agent or tool exception

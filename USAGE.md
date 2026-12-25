@@ -60,6 +60,8 @@ def divide(a: float, b: float) -> ToolResult:
     return ToolResult(return_value=ToolReturnValue.success, content=str(a / b))
 ```
 
+Arguments are converted to the annotated types before the tool runs, so `"20"` arrives as `20` for an `int` parameter. Values that can't be converted are reported back to the agent and count as a tool retry. Parameters without annotations are passed through unchanged.
+
 ### ToolReturnValue options
 
 | Value | Effect |
@@ -150,7 +152,7 @@ agent = Agent(llm_name="<llm_name>", tools=[fetch_user])
 response = agent.handle_response("Find user 42", deps=deps)
 ```
 
-The `deps` first parameter is detected automatically by inspecting whether the first parameter is a subclass of `AgentDependencies`. It is stripped from the tool signature shown to the LLM.
+The `deps` first parameter is detected automatically by inspecting whether the first parameter is a subclass of `AgentDependencies`. It is stripped from the tool signature shown to the LLM, and is never passed to hooks or written to the logs.
 
 ---
 
@@ -375,6 +377,7 @@ print(agent.token_usage.total_tokens)
 from pyagentkit import (
     ExceptionToolRetriesExhausted,
     ExceptionResponseRetriesExhausted,
+    ExceptionMaxStepsExceeded,
     ExceptionFatalError,
     ExceptionEnvironmentError,
 )
@@ -388,6 +391,8 @@ except ExceptionToolRetriesExhausted as e:
     print(f"Tool retries exhausted after {e.retries} attempts")
 except ExceptionResponseRetriesExhausted as e:
     print(f"Response retries exhausted after {e.retries} attempts")
+except ExceptionMaxStepsExceeded as e:
+    print(f"Did not finish within {e.max_steps} LLM calls")
 except ExceptionFatalError as e:
     print(f"Fatal error, cannot recover: {e.message}")
 except ExceptionUnhandledError as e:
@@ -421,8 +426,9 @@ def risky_tool(path: str) -> ToolResult:
 | `system_prompt` | `str \| None` | `""` | Base system prompt prepended to all requests |
 | `instructions` | `str \| None` | `""` | Text appended to every user prompt |
 | `response_model` | `Type[AgentResponse]` | `AgentResponse` | Pydantic model for response validation |
-| `tool_retries` | `int` | `3` | Max tool call retries before raising |
+| `tool_retries` | `int` | `3` | Max consecutive failed or rejected tool calls before raising |
 | `response_retries` | `int` | `3` | Max response validation retries before raising |
+| `max_steps` | `int \| None` | `50` | Max LLM calls per `handle_response` call; `None` for no limit |
 | `num_ctx` | `int` | `8192` | Ollama context window size |
 | `temperature` | `float` | `0.0` | Sampling temperature |
 | `top_p` | `float` | `0.0` | Nucleus sampling probability |

@@ -1,6 +1,5 @@
 # src/pyagentkit/agent.py
 
-import re
 import json
 import logging
 import inspect
@@ -20,6 +19,7 @@ from typing import (
 import ollama
 from pydantic import BaseModel, ValidationError
 from pydantic_core import ErrorDetails
+from ._helpers import coerce_params, is_model_available, strip_code_fence
 from .definitions import (
     AgentDependencies,
     AgentResponse,
@@ -41,6 +41,7 @@ from .exceptions import (
     ExceptionEnvironmentError,
     ExceptionFatalError,
     ExceptionInvalidTool,
+    ExceptionMaxStepsExceeded,
     ExceptionResponseRetriesExhausted,
     ExceptionToolError,
     ExceptionToolFatal,
@@ -80,6 +81,9 @@ class Agent(Generic[T]):
 
     # Retry limit for responses
     response_retries: int
+
+    # Limit for LLM calls in a single `handle_response` call (None for no limit)
+    max_steps: int | None
 
     # Tools registered to the entire class
     class_tools: ClassVar[dict[str, RegisteredSyncTool]] = {}
@@ -124,7 +128,7 @@ class Agent(Generic[T]):
             models = []
             for entry in model_list.get("models"):
                 models.append(entry.get("model"))
-            if self.llm_name not in models:
+            if not is_model_available(self.llm_name, models):
                 raise ExceptionEnvironmentError(
                     f"Model {self.llm_name} not found locally. Run `ollama pull {self.llm_name}` to install `{self.llm_name}`",
                 )
@@ -330,6 +334,7 @@ class Agent(Generic[T]):
         on_response_retry: TypeHookOnResponseRetry | None = None,
         on_validate: Callable[[AgentResponse], None] | None = None,
         think: bool = False,
+        max_steps: int | None = 50,
     ):
         self.base_system_prompt = system_prompt or ""
         self.llm_name = llm_name
@@ -340,6 +345,7 @@ class Agent(Generic[T]):
             self.agent_name = f"{self.agent_name}-{len(Agent._agent_registry)}"
         self.response_retries = response_retries
         self.tool_retries = tool_retries
+        self.max_steps = max_steps
 
         self.message_history = []
         self.max_history = max_history
@@ -440,16 +446,13 @@ class Agent(Generic[T]):
 
     def _strip_markdown_formatting(self, message: str) -> str:
         """
-        Strips the (```) from the provided text
+        Strips the code fence (```) wrapping the provided text
         Args:
             message (str): Message to trim
         Returns:
             (str): Stripped message
         """
-        raw = message.strip()
-        if "```" in raw:
-            return re.sub(r"^```.*?\\n|```$", "", raw, re.DOTALL)
-        return raw
+        return strip_code_fence(message)
 
     def _on_validate(
         self,
@@ -537,6 +540,8 @@ class Agent(Generic[T]):
                 )
                 return False
 
+        # Kept apart from kwargs so dependencies never reach hooks, logs or the LLM
+        injected: dict[str, Any] = {}
         if accepted_tool.need_deps:
             if deps is None:
                 raise ExceptionToolFatal(
@@ -546,17 +551,22 @@ class Agent(Generic[T]):
                 raise ExceptionToolFatal(
                     f"Registration Error (Tool `{tool_name}` requires dependencies but has none)"
                 )
-            kwargs[accepted_tool.deps_param] = deps
+            injected[accepted_tool.deps_param] = deps
 
         # Validate kwargs against the actual function signature
         sig = inspect.signature(accepted_tool.function)
-        valid_params = set(sig.parameters.keys())
+        visible_params = {
+            name: param
+            for name, param in sig.parameters.items()
+            if name != accepted_tool.deps_param
+        }
+        valid_params = set(visible_params.keys())
         provided_params = set(kwargs.keys())
 
         unknown = provided_params - valid_params
         missing = {
             name
-            for name, param in sig.parameters.items()
+            for name, param in visible_params.items()
             if param.default is inspect.Parameter.empty and name not in provided_params
         }
 
@@ -572,7 +582,7 @@ class Agent(Generic[T]):
                 parts.append(missing_message)
             valid_list = [
                 f"{name}: {inspect.formatannotation(p.annotation) if p.annotation is not inspect.Parameter.empty else 'any'}"
-                for name, p in sig.parameters.items()
+                for name, p in visible_params.items()
             ]
             parts.append(f"Valid parameters for `{tool_name}`: {valid_list}")
             invalid_param_message = ". ".join(parts)
@@ -583,11 +593,23 @@ class Agent(Generic[T]):
             )
             raise ExceptionToolError(invalid_param_message)
 
+        # Convert arguments to the types declared by the tool
+        kwargs, type_errors = coerce_params(accepted_tool.function, kwargs)
+        if type_errors:
+            type_error_message = ". ".join(type_errors)
+            self.logger.warning("%s", type_error_message)
+            self._on_tool_retry(
+                tool_name=tool_name,
+                params=kwargs,
+                error_message=type_error_message,
+            )
+            raise ExceptionToolError(type_error_message)
+
         # Call tool and get return value
         self.logger.debug("Calling tool %s with params %s", tool_name, str(kwargs))
         self._on_tool_call(tool_name=tool_name, params=kwargs)
         try:
-            tool_return = accepted_tool.function(**kwargs)
+            tool_return = accepted_tool.function(**kwargs, **injected)
         except TypeError as exc:
             self.logger.warning(
                 "Called tool `%s` with invalid arguments `%s`",
@@ -690,6 +712,7 @@ If task is done, generate `final` response and stop.""",
         """
         response_try = 0
         tool_try = 0
+        step = 0
         compiled_system_prompt = f"""{self.base_system_prompt}
 
 # Role
@@ -744,6 +767,11 @@ Complete the user task using the available tools and schemas.
             },
         )
         while response_try < self.response_retries and tool_try < self.tool_retries:
+            if self.max_steps is not None and step >= self.max_steps:
+                raise ExceptionMaxStepsExceeded(
+                    agent_name=self.agent_name, max_steps=self.max_steps
+                )
+            step += 1
             self.logger.debug("Response try: %s, Tool try: %s", response_try, tool_try)
             content = ""
             try:
@@ -792,8 +820,12 @@ Complete the user task using the available tools and schemas.
                     # Check if a tool call is present in a `tool_call` typed response
                     if tool_call:
                         self.logger.debug("Tool call try: %s", tool_try)
-                        self._handle_tool_call(tool_call=tool_call, deps=deps)
-                        tool_try = 0
+                        succeeded = self._handle_tool_call(
+                            tool_call=tool_call, deps=deps
+                        )
+                        # A rejected call uses up a try, otherwise a model that
+                        # keeps asking would prompt the user indefinitely
+                        tool_try = 0 if succeeded else tool_try + 1
 
             except ValidationError as exc:
                 error_message = self._print_validation_errors(exc.errors())

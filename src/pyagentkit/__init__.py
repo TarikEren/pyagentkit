@@ -16,6 +16,7 @@ from .exceptions import (
     ExceptionEnvironmentError,
     ExceptionToolRetriesExhausted,
     ExceptionResponseRetriesExhausted,
+    ExceptionMaxStepsExceeded,
 )
 
 __all__ = [
@@ -37,4 +38,5 @@ __all__ = [
     "ExceptionEnvironmentError",
     "ExceptionToolRetriesExhausted",
     "ExceptionResponseRetriesExhausted",
+    "ExceptionMaxStepsExceeded",
 ]
